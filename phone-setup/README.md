@@ -36,9 +36,13 @@ M66 又跑不动面板——所以刷 **LineageOS 18.1（Android 11，官方终�
    （A11 的 cmd role / pm enable 别人组件都会失败，只有 set-home-activity 这条路）
 6  adb shell settings put system screen_off_timeout 10000     # 熄屏超时 10 s（grace 5 + 10 ≈ 拔线18s熄）
 7  adb shell settings put global auto_time 1                   # 校时（3T 钟曾慢 2 h）
-8  面板亮度手动降到 50-60%（省电与烧屏友好）；夜间可开 8765 里的 night 主题
-9  天气坐标与 home 页控件按 ../panel/README.md 配好
-10 验收：agent journal 出现 panel opened；screencap 截图核对；然后跑
+8  门户探测三键（Wi-Fi 状态栏防"无网"误报，原理与坑见下文实测节）：
+   settings put global captive_portal_http_url  http://connect.rom.miui.com/generate_204
+   settings put global captive_portal_https_url https://connect.rom.miui.com/generate_204
+   settings put global http_proxy :0                           # 清代理必须用 :0，delete 不刷缓存
+9  面板亮度手动降到 50-60%（省电与烧屏友好）；夜间可开 8765 里的 night 主题
+10 天气坐标与 home 页控件按 ../panel/README.md 配好
+11 验收：agent journal 出现 panel opened；screencap 截图核对；然后跑
    ../phone-behavior/README.md 的“三场景”与一次真关机/真开机
 ```
 
@@ -54,6 +58,36 @@ M66 又跑不动面板——所以刷 **LineageOS 18.1（Android 11，官方终�
 手机现挂 xhci root 口**不能**逐口软件断电——想“软件拔线”需要接到可 ppps 断电的 hub 口
 （`sudo uhubctl -l <devpath> -p <port> -a off|on`，实测 SS/HS 双层联动断电、恢复后 adb 自动回弹）。
 停充保护走的是 PMIC 开关（`../phone-behavior/README.md`），不依赖口断电。
+
+## Wi-Fi"已连接但无法连接到互联网"——门户探测与假代理坑（2026-12-01 实测）
+
+面板机常年显示这个提示，**真凶不是 Google 探测点不可达**（那只是国内常见误判路径）：
+`settings global http_proxy` 曾被写成字符串 `none`（CM 时代"显式无代理"的土约定），
+Android 11 的 HTTP 栈把 `none` 当**代理主机名**解析——logcat 里 NetworkMonitor 全部探测报
+`UnknownHostException: Unable to resolve host "none"`（PROBE_DNS 目标域名本身解析 OK），
+于是无论探测目标是谁都永远判"无网"。排障第一口永远是
+`adb logcat -d | grep NetworkMonitor`：看到 `resolve host "X"` 就是代理键被写成了 X。
+
+修复三键（全部持久化，重启/OTA 不丢；探测保留=真断网时仍能正确报警）：
+
+```text
+adb shell settings put global captive_portal_http_url  http://connect.rom.miui.com/generate_204
+adb shell settings put global captive_portal_https_url https://connect.rom.miui.com/generate_204
+adb shell settings put global http_proxy :0
+```
+
+两个必踩的坑：**① `settings delete global http_proxy` 不够**——数据库行删了但
+system_server 的 Proxy 缓存不刷新（getprop 已空、探测照报 none），必须用 AOSP 标准
+"无代理"写法 `:0` 才会触发 updateGlobalProxy 刷缓存；**② 改 URL 不会自动重探测**
+（Android 11），要 toggle 一次 Wi-Fi（`svc wifi disable/enable`，设备端
+`nohup sh -c "..." &` 跑，svc 会重启 USB adbd 掐断当时的 adb 会话——输出被吞≠失败）。
+toggle 的 10 s 心跳中断在 watcher 的 15 s 静默门槛内，无副作用（面板数据走 USB 不受影响）。
+
+验收：`dumpsys connectivity | grep -oE "everValidated\{[a-z]+\} +lastValidated\{[a-z]+\}"`
+双 true；或看 QCNEJ HAL 日志 `isAndroidValidated = true`。回滚：三键
+`settings delete global captive_portal_http_url captive_portal_https_url http_proxy`
+即回默认（Google 探测+无代理，能上网但提示会回来）。小米 generate_204 与 Google 语义相同
+（恒 204 空响应），国内可达，fallback 键留默认 play.googleapis.com 无害。
 
 ## 反悔与兜底
 
