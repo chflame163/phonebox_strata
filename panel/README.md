@@ -11,7 +11,7 @@
 | `strata_tps`     | 引擎 `/metrics` `live.tok_s`（decode）                                                            | Pushed value，style=big value，**2×1**                         | level：≥60 ok / ≥20 warn / 否则 error                                 | 20 s |
 | `strata_prefill` | 同上 `prefill_tok_s_mean`，idle 回落自算                                                          | Pushed value，big，**2×1**                                     | 同上                                                                  | 20 s |
 | `strata_ctx`     | `/slots` `n_prompt_tokens/1024`（**K tokens 刻度**，unit 写的 KB 不是字节）                       | Pushed value，gauge，2×2，**max=512**                          | `CTX_WARN_KB=320` / `CTX_ERR_KB=440`（440 正对 448K 工作窗）          | 20 s |
-| `strata_state`   | 引擎 `/metrics` live 原样透传 + `out_est` 估算                                                    | `widgets/strata_model_state_html_widget.html`，Custom HTML 4×2 | v3：无标题、互斥单徽章+右侧常驻队列灯（Queued N）、label/detail 各一行 nowrap+进度条 | 20 s |
+| `strata_state`   | 引擎 `/metrics` live 原样透传 + `out_est` 估算 + `/config` 的 `file`（v4）                         | `widgets/strata_model_state_html_widget.html`，Custom HTML 4×2 | v4.1：无标题、互斥单徽章+**独立顶行绿色配置文件名（去后缀、动态字号完整显示）**+右侧常驻队列灯（Queued N）、label/detail 各一行 nowrap+进度条 | 20 s |
 | `gpu_power`      | agent `/api/state` 的 `pc.gpu`（顺 agent 自己的 nvidia-smi 流，零 fork；nvidia-smi 直采只做兜底） | Pushed value，gauge，2×2，max=350                              | `GW_WARN=100 / GW_ERR=300`（绝对瓦数；`sub` 带 GPU 温度）             | 20 s |
 | `vram_gb`        | 同上一次 nvidia-smi 的 `memory.used/total`                                                        | Pushed value，gauge，2×2，**max=24**                           | `VR_WARN_GB=14.0 / VR_ERR_GB=23.2`（按**已用 GB**）                   | 20 s |
 | `plug_power`     | `../plug-control/power-read/` 的 reader 经 `/tmp/pb_plug_cache.json` 接力                         | `widgets/plug_power_html_widget.html`，Custom HTML 4×2         | 阈值随 payload 下发（`PW_WARN,PW_ERR=250,400`，量程 `PLUG_FULL=700`） | 8 s  |
@@ -39,14 +39,15 @@ cp collector/pb-strata-push.{service,timer} ~/.config/systemd/user/ && systemctl
 
 ## 3. 页面布局（home 12 卡 + 2 个副页）
 
-快照 `layout/agent-config-snapshot-20261125.json`（含全部控件坐标与参数，**Model state 已含
-v3 html**；lan token/webhookToken、plug ip/token/mac、天气坐标为占位符。换版纪律：改完 8765
-就从现场 config 重新脱敏生成、同名日期新文件+删旧快照，敏感值复扫=pb_plug/pb_hosts 派生值与
-LAN IP 形态双零才算净）。home（12×6 网格）实拍位姿：
+快照 `layout/agent-config-snapshot-20261206.json`（含全部控件坐标与参数，**Model state 已含
+v4 html**；lan token/webhookToken、plug ip/token、天气坐标为占位符——v4 快照与现场一致不含
+plugMac 字段，现场 config 本就没有它，deanonymize 的 `<plug-mac>` 规则为可选 no-op。换版纪律：
+改完 8765 就从现场 config 重新脱敏生成、同名日期新文件+删旧快照，敏感值复扫=pb_plug/pb_hosts
+派生值与 LAN IP 形态双零才算净）。home（12×6 网格）实拍位姿：
 
 | 控件                       | 类型     | 位/尺              |     | 控件                                                                                          | 类型 | 位/尺      |
 | -------------------------- | -------- | ------------------ | --- | --------------------------------------------------------------------------------------------- | ---- | ---------- |
-| Top CPU 进程               | topprocs | x0 y0 4×4          |     | Model state（v3：无标题/互斥单徽章+右侧常驻队列灯）                                            | HTML | x8 y0 4×2  |
+| Top CPU 进程               | topprocs | x0 y0 4×4          |     | Model state（v4：无标题/互斥单徽章/第一行绿色配置文件名/右侧常驻队列灯）                        | HTML | x8 y0 4×2  |
 | 墙电波形                   | HTML     | x4 y0 4×2          |     | GPU POWER gauge                                                                               | push | x4 y2 2×2  |
 | VRAM gauge                 | push     | x6 y2 2×2          |     | CTX gauge                                                                                     | push | x8 y2 2×2  |
 | Speed big                  | push     | x10 y2 2×1         |     | Prefill big                                                                                   | push | x10 y3 2×1 |
@@ -70,7 +71,15 @@ deanonymize.sh 已覆盖这些占位），写到
 error），DOM 只渲染当前态一个；**Queued 拆成右侧常驻队列灯**（v3：它本就不是状态成员，v2 卷进
 互斥后实测几乎从不显示）——margin-left:auto 钉死右端、永不移除，有队列 warn 亮+"Queued N"、
 空闲中性淡显；label/detail 各自独立一行 nowrap+ellipsis（防 detail 与 label 抢行导致进度条
-上下跳）。`plug_power_html_widget.html` 是 step-after 阶梯波+
+上下跳）。**v4+v4.1（2026-12-06）**：新增**当前运行配置文件名**行——collector 从 strata 的
+`GET /config`（v0.2.26+ #564 特性，唯一能区分"实例+权重档"的端点）取 `file` 字段随 `strata_state`
+下发，控件**独立顶行**绿色显示、去后缀。同日真机两条修正（v4.1）：首版放 head 行 badges 右侧，
+徽章宽度随状态变会推着文字移位→改独立首行与状态机解耦；字号改 `fitCfg()` 动态定（宽/高双约束内
+取最大、**宽度优先**保证权重档尾缀完整显示，卡内宽 ~194 CSS px 是物理上限）。两个坑：`.ms` 的
+head/stack/prog 全 `flex:none`，cfg 若是唯一可 shrink 子元素，溢出会被它独自吸收挤成高度 0
+（scrollHeight 反而==clientHeight 骗过 fit()）——必须给 cfg `flex:none`；cfg 可见时 fit() 从紧
+gap(0.45em) 起搜，腾纵向空间给配置行大字号。无数据或 payload 无 `file` → 整行隐藏，回 v3 布局。
+`plug_power_html_widget.html` 是 step-after 阶梯波+
 今日 kWh（恒两位小数），量程自适应（下限 warn×0.8，线出界不画），9 s 无新值转 dead。
 big value 的字号加大与自适应缩字在 **APK 资产**里（`../app/README.md` 的 style.css/basic.js）。
 

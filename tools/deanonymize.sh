@@ -4,7 +4,7 @@
 #
 # 用法：
 #   tools/deanonymize.sh phone-behavior/standby/pb-wake.sh > /tmp/run.sh && bash /tmp/run.sh
-#   tools/deanonymize.sh panel/layout/agent-config-snapshot-20261125.json > /tmp/config.json
+#   tools/deanonymize.sh panel/layout/agent-config-snapshot-20261206.json > /tmp/config.json
 #   tools/deanonymize.sh --check     # 只看映射文件与变量在不在（不输出值）
 #
 # 规则顺序有讲究：带引号的占位（JSON 数值位写法）必须先换，否则会被裸规则吞成 "<lat>"。

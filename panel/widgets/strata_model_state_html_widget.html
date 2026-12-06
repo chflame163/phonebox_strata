@@ -11,7 +11,14 @@
      lit——lit 判定 s===lit||s===state 里 queued 两路都撞不上），v2 把它卷进互斥单徽章后基本不显示。
      现拆成右侧常驻等位指示灯：margin-left:auto 钉死右端（左侧有没有状态徽章都不动）、永不移除；
      有队列=warn 亮起+文本 "Queued N"，队列为空=中性淡显 "Queued"。互斥区从此只管
-     idle/unloaded/reading/generating/error 五个真状态。 -->
+     idle/unloaded/reading/generating/error 五个真状态。
+     v4 (2026-12-06 维护者要求)：新增**当前运行配置文件名**行——collector 从 strata 的
+     GET /config（v0.2.26+ #564 特性）取 file 字段随 strata_state 下发，此处绿色显示、去后缀。
+     v4.1 同日维护者真机两条反馈修正：① 首版放在 head 行 badges 右侧，状态变化时徽章宽度变
+     会推着它移位——改为 **.ms 的第一个独立行、恒置顶**，位置与状态机解耦；② 首版 .9em 太小——
+     改为动态字号（fitCfg）：在「不超控件宽度 + 不撑破卡片高度」两约束内取最大，上限 20px、
+     下限=root 字号（不比 label 小）。无数据或 payload 无 file（serve 重启 / 旧实例无此端点）
+     → 整行隐藏，回到 v3 布局。 -->
 <style>
 :root{
   /* Strata dark-theme tokens（tokens.css [data-theme=dark] 原值；中性色改成 PhoneBox 卡上的 rgba 等效） */
@@ -46,6 +53,14 @@
    有队列 warn 亮+数字，空闲中性淡显。它不是引擎状态成员，故不吃 data-s 状态配色。 */
 .ms__qbadge{margin-left:auto;flex:none}
 .ms__qbadge.on{background:var(--ms-warn-tint);color:var(--ms-warn-text);border-color:transparent;opacity:1}
+/* v4.1：当前运行配置文件名——.ms 的独立首行（恒置顶、位置与状态机解耦），绿色；
+   字号由 fitCfg() 动态定（宽/高双约束内取最大），这里不设 font-size（继承 root=1em 作下限）；
+   nowrap+ellipsis 兜底；无数据/无 file 时 display:none 整行隐藏（JS 切换）。 */
+/* flex:none 是命门：.ms 里 head/stack/prog 全是 flex:none，cfg 若是唯一可 shrink 的子元素，
+   内容超卡高时溢出全被它吸收→高度被挤成 0（真机实测 h0，且 shrink 后 scrollHeight==clientHeight
+   让 fit() 误判 fit）。flex:none 后溢出交回 fit() 缩字号去解决。 */
+.ms__cfg{flex:none;align-self:stretch;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;
+  color:var(--ms-accent-text);font-weight:700;line-height:1.2}
 /* v2③④：label 独立一行 nowrap+ellipsis（撑不下截断，永不换行顶跳动进度条）；detail 下一行左对齐 */
 .ms__stack{display:flex;flex-direction:column;gap:.15em;flex:none;min-width:0}
 .ms__label{font-size:1em;font-weight:500;line-height:1.25;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}
@@ -65,6 +80,9 @@
 </style>
 
 <div class="ms" id="ms">
+  <!-- v4.1：当前运行配置文件名（绿色、去后缀）——独立首行恒置顶，位置与状态变化解耦；
+       collector 从 GET /config 的 file 字段推送；无数据或无 file 时隐藏（初始 display:none） -->
+  <span class="ms__cfg" id="ms-cfg" style="display:none"></span>
   <div class="ms__head" id="ms-head">
     <!-- v2①：无标题；v2②：互斥状态徽章由 JS 动态生成，任意时刻至多一个（idle/unloaded/reading/generating/error） -->
     <span class="ms__badges" id="ms-badges"></span>
@@ -81,6 +99,7 @@
   var root = document.getElementById("ms"),
       head = document.getElementById("ms-head"),
       badges = document.getElementById("ms-badges"),
+      cfgEl = document.getElementById("ms-cfg"),
       qbadge = document.getElementById("ms-qbadge"),
       labelEl = document.getElementById("ms-label"),
       detailEl = document.getElementById("ms-detail"),
@@ -117,12 +136,42 @@
     qbadge.textContent = on ? "Queued " + qn : "Queued";
   }
 
+  // v4.1：当前运行配置文件名——绿色独立首行（恒置顶、位置与状态变化解耦）、去掉后缀（剥最后
+  // 一个点段，.json 等）。无数据或 payload 无 file → 整行隐藏（回到 v3 布局）。字号由 fitCfg() 定。
+  function setCfg(file) {
+    if (!file) { cfgEl.style.display = "none"; cfgEl.textContent = ""; return; }
+    var s = String(file).replace(/\.[^.\/]+$/, "");
+    if (!s) s = String(file);                   // 极端：整个名字就是一个点段 → 原样显示
+    cfgEl.textContent = s;
+    cfgEl.style.display = "";
+  }
+
+  // v4.1：配置行动态字号——「不超控件宽度 + 不撑破卡片高度」双约束内取最大：从上限
+  // （20px 与 1.4×root 字号取小者）起每次降 0.5px。**宽度优先**：真机卡内宽只有 ~270 CSS px，
+  // 39 字符的文件名要完整显示就得缩到比 root 字号更小，所以下限放到 9px（允许低于 root），
+  // 否则宁可在更大字号下 ellipsis 截断尾缀——但实测截断会丢掉最关键的权重档尾缀（iq4_xs），
+  // 故完整显示优先。宽度判据 scrollWidth>clientWidth（nowrap 下即文本实宽），高度判据整卡
+  // scrollHeight（两约束同向：都随字号变小而缓解）。本函数在 fit() 之后调用。
+  function fitCfg() {
+    if (cfgEl.style.display === "none") return;
+    var base = parseFloat(getComputedStyle(root).fontSize) || 15;
+    var f = Math.min(20, base * 1.4);
+    var floor = Math.min(base, 9);
+    cfgEl.style.fontSize = f + "px";
+    while (f > floor && (cfgEl.scrollWidth > cfgEl.clientWidth + 1 ||
+                         root.scrollHeight > root.clientHeight + 1)) {
+      f -= 0.5;
+      cfgEl.style.fontSize = f + "px";
+    }
+  }
+
   function render(item) {
     var d = item && typeof item === "object" && "data" in item ? item.data : item;
     if (d && typeof d === "object") lastData = d;
-    if (!d || typeof d !== "object") {          // 没有数据（ttl 过期 / 引擎没起）：无徽章、队列灯熄灭、label 回等待态
+    if (!d || typeof d !== "object") {          // 没有数据（ttl 过期 / 引擎没起）：无徽章、队列灯熄灭、cfg 行隐藏、label 回等待态
       setBadge(null);
       setQueue(0);
+      setCfg(null);
       paint(null, null, "", 0, null);
       return;
     }
@@ -130,6 +179,7 @@
     var qn = +d.queued > 0 ? Math.round(+d.queued) : 0;
     setBadge(state);                            // v3：互斥徽章=真状态，不再被 queued 劫持
     setQueue(qn);
+    setCfg(d.file);                             // v4：有 file 就绿显（去后缀），没有就隐藏
 
     var label = "Waiting for a request", detail = "", pct = 0, tone = null, indet = false;
     if (state === "reading") {
@@ -163,7 +213,7 @@
     barEl.classList.toggle("ms__bar--indet", !!indet);   // 无分母时：淡底+扫光，别停在 0% 看着像坏了
     progEl.classList.toggle("ms__prog--indet", !!indet);
     if (!indet) barEl.style.width = p + "%";
-    fit();
+    refit();
   }
 
   // v2：徽章只剩一个、label/detail 各自 nowrap，六徽章时代那套“找一行放得下的字号”的搜索已多余——
@@ -181,17 +231,25 @@
     return head.getBoundingClientRect().height <= b * 1.6 + 1;
   }
   function fit() {
-    // v3：队列灯数字位数(0/1/2/3+位)会改变 head 单行所需字号，cache key 带上其文本长度
-    var key = root.clientWidth + "x" + root.clientHeight + "|" + badges.children.length + "|" + qbadge.textContent.length;
+    // v3：队列灯数字位数(0/1/2/3+位)会改变 head 单行所需字号，cache key 带上其文本长度；
+    // v4.1：cfg 行显隐/文本长度也进 key——它显隐会多/少一整行，文本变宽会改 fitCfg 的搜索空间
+    var key = root.clientWidth + "x" + root.clientHeight + "|" + badges.children.length + "|" +
+              qbadge.textContent.length + "|" + (cfgEl.style.display === "none" ? "c0" : "c" + cfgEl.textContent.length);
     if (key === cache && root.scrollHeight <= root.clientHeight + 1) { return; }   // 卡片/徽章数没变就不重排
     cache = key;
     var f, FS_MIN_SINGLE = 11;   // 只有单行还能保持 11px 以上才追求原图那种一行排版
-    for (f = hi; f >= Math.max(lo, FS_MIN_SINGLE); f -= 0.5) { if (ok(f, false) && singleLine()) { root.dataset.fs = f; return; } }
+    // v4.1：cfg 行可见时从紧 gap(0.45em) 起搜——5 行内容比 v3 多一行，松 gap 会把整体字号
+    // 压得更小；紧 gap 腾出的纵向空间留给配置行的大字号（fitCfg 再在其内取最大）。
+    var tg = cfgEl.style.display !== "none";
+    for (f = hi; f >= Math.max(lo, FS_MIN_SINGLE); f -= 0.5) { if (ok(f, tg) && singleLine()) { root.dataset.fs = f; return; } }
     for (var tight = 0; tight < 2; tight++) {
-      for (f = hi; f >= lo; f -= 0.5) { if (ok(f, tight === 1)) { root.dataset.fs = f; return; } }
+      var useTight = tg || tight === 1;
+      for (f = hi; f >= lo; f -= 0.5) { if (ok(f, useTight)) { root.dataset.fs = f; return; } }
     }
     ok(lo, true); root.dataset.fs = lo;
   }
+  // v4.1：整体布局 + 配置行字号一起重排（paint/resize/初始化统一走这里）
+  function refit() { fit(); fitCfg(); }
 
   root.__msRender = render;                              // 离线验证钩子（宿主可直接喂一条 push 数据）
 
@@ -203,7 +261,7 @@
       if (m && m.phonebox === "data" && m.kind === "push") render(m.value && m.value[KEY]);
     });
   }
-  window.addEventListener("resize", fit);
-  fit();
+  window.addEventListener("resize", refit);
+  refit();
 })();
 </script>

@@ -20,9 +20,14 @@ Auto-discovers the running online serve (process running serve/server.py) for it
                   (6 lit-able badges + progress bar). Raw /metrics live fields are passed through untouched;
                   the widget itself reproduces serve/web/app.js renderMonitor() (label / detail / pct / tone).
                   payload: {state, raw_state, queued, phase, prompt_read, prompt_total, prompt_tokens,
-                            generated, max_tokens, tok_s, last_detail?, ttl:20}
+                            generated, max_tokens, tok_s, last_detail?, file?, ttl:20}
                   state = live.state ("idle"|"reading"|"generating"|"unloaded"|"error"); the widget lights
                   "queued" itself when queued > 0, exactly like the engine's own Monitor.
+                  file (v4, 2026-12-06) = the running run-config's basename, from GET /config's "file"
+                  field (strata #564 feature, v0.2.26+) — the only endpoint that distinguishes instance +
+                  weight tier (all qwen4 instances share model_name and engine store). Same Bearer key.
+                  401 / no such endpoint (old instances) / serve restarting -> absent, and the widget
+                  hides its config line. Response ~3 KB; one extra loopback GET per tick is negligible.
   plug_power      live watts off the plug that feeds this server (pb_plug_read.py, siid 11 / piid 2,
                   watt, 1 s device refresh measured 2026-11-17) plus our own energy integral for the day:
                   today_wh / today_kwh / peak_w / avg_w / run_s. The plug's own piid 1 rides along as
@@ -228,6 +233,15 @@ def main():
     st = live.get("state")
     if health is not None and health.get("loaded") is False and st in (None, "idle"):
         st = "unloaded"
+
+    # v4 (2026-12-06): 运行配置文件身份——GET /config（strata #564 特性，v0.2.26+）取 file 字段
+    # （basename；是唯一能区分"实例+权重档"的端点，各 qwen4 实例共用 model_name 与引擎存储）。
+    # 复用同一把 Bearer key。serve 重启期 / 401 / 旧实例无此端点 → None，不进 payload，控件隐藏该行。
+    cfg_file = None
+    cfg = get_json(f"{base}/config", api)
+    if isinstance(cfg, dict) and cfg.get("file"):
+        cfg_file = str(cfg["file"])
+
     if st:
         body = {"state": st, "raw_state": live.get("state"),
                 "queued": live.get("queued") or 0, "phase": live.get("phase"),
@@ -235,6 +249,8 @@ def main():
                 "prompt_tokens": live.get("prompt_tokens"),
                 "generated": live.get("generated"), "max_tokens": live.get("max_tokens"),
                 "tok_s": live.get("tok_s"), "ttl": 20}
+        if cfg_file:
+            body["file"] = cfg_file
         if latest and latest.get("output_tokens") is not None:
             ld = latest.get("decode_tok_s")
             body["last_detail"] = f"last: {int(latest['output_tokens']):,} tokens" + (
@@ -295,7 +311,7 @@ def main():
             "level": "error" if pw > PW_ERR else ("warn" if pw > PW_WARN else "ok"),
         })
 
-    print(f"base={base} decode={speed} prefill={prefill} fill={fill} gpu_w={gw}@{gtemp}C vram={vram_txt} plug={plug_txt}", flush=True)
+    print(f"base={base} decode={speed} prefill={prefill} fill={fill} cfg={cfg_file} gpu_w={gw}@{gtemp}C vram={vram_txt} plug={plug_txt}", flush=True)
 
 
 def _run_forever():
