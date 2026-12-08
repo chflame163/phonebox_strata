@@ -16,6 +16,14 @@
 > （delay=150/dry=false）；**NAS 版（`plug-delay/nas/` python 常驻）列为过时**，已于同日从 NAS 上停用卸载
 > （unit/目录/venv 全删），仓库内仅作等价参考留存。手机本就是 kiosk 面板机，判决器随 APK 一起装、
 > 配置走 agent `display.plug*`，不再需要 NAS 常开这台机器。详见 `plug-control/README.md` C2 节。
+>
+> **2026-12-08 更新（vc33）**：受监真关机对账发现切电时延看 doze 脸色（主精确闹钟被吞 + 15 s tick 循环
+> 同饿 → 沿+402 s），并挖出闹钟路历来全死的根因 = receiver 缺 intent-filter（隐式 action 的广播
+> 送达给空气）。三件修法 = 沿起持 PARTIAL_WAKE_LOCK fire-window（episode 终或 deadline+40 s 硬闸释放）
+> + deadline+30 s 备份一次性闹钟 + manifest 补 intent-filter（tick 看门狗 25 s→45 s 让位备份）。
+> 验收：三次受监真 poweroff（沿+150±few 带 (event) 标记、`alarm beat which=primary`、OFF_OK ≤+5 s
+> code:0）+ 一次真 reboot（agent 复活 CANCEL、插座全程通电）。详见 `plug-control/README.md` C2 与
+> `plug-delay/phone/README.md`。
 
 ## 1. 跑着什么（终态快照，验收基准）
 
@@ -24,7 +32,7 @@
 | 服务器  | PhoneBox agent（dotnet 10，0.9.4+fork）user 服务                                                                       | `curl 127.0.0.1:8765/api/state` 有 GPU 字段                                                        |
 | 服务器  | `pb-strata-pushd`（1 s 常驻推送）· `pb-plug-read`（1 Hz 墙电）· `pb-chargeguard.timer`（60 s）· `pb-bootcheck`（可选） | `systemctl --user status …` 全 active；`/api/push` 恰 7 个 key                                     |
 | 服务器  | 系统钩子 `phonebox-sleep/wake`（关机熄屏/开机亮屏）· `plug-heartbeat/notify`（断电联动）                               | `systemctl is-enabled` 全 enabled                                                                  |
-| 手机    | 3T / LineageOS 18.1 / kiosk 桌面 / 在装 APK `0.9.5+fork`（含插座判决器 `PlugWatcher`）                                 | home 页 12 卡实时刷新；三场景见 `phone-behavior/README.md`；watcher 前台通知常驻、FIRE→OFF_OK ≤1 s |
+| 手机    | 3T / LineageOS 18.1 / kiosk 桌面 / 在装 APK `0.9.5+fork` **vc33**（含插座判决器 `PlugWatcher`）                        | home 页 12 卡实时刷新；三场景见 `phone-behavior/README.md`；watcher 前台通知常驻、FIRE→OFF_OK ≤1 s |
 | ~~NAS~~ | ~~`plug-watcher`（DSM 7 systemd）~~ **已退役卸载（2026-11-25）**，功能由手机版 watcher 替换                            | NAS 上无残留；仓库 `plug-delay/nas/` 仅参考                                                        |
 | 插座    | xiaomi.plug.04：面板读瓦数（只读）+ 手机 watcher 写开关（唯一写者，miio UDP 直连）                                     | fire 后回读 `CHECK_OK/OFF_OK value:false`                                                          |
 
@@ -97,7 +105,7 @@ gradle 8.11.1 / platform-tools / python-miio 0.5.12 / LineageOS 镜像及 md5 / 
 **Step 3 手机变面板机**：按 `phone-setup/README.md`（刷机或不刷 → 首启清单：adb 授权、Root
 身份调试、Wi-Fi、校时）。
 
-**Step 4 装 APK**：最快 = 直装 `artifacts/PhoneBox-0.9.4+fork-vc31.apk`；正解 =
+**Step 4 装 APK**：最快 = 直装 `artifacts/PhoneBox-0.9.5+fork-vc33.apk`；正解 =
 `tools/build-android.sh` 编译（`app/README.md`）。装完设 kiosk 桌面 + `screen_off_timeout=10000`。
 验收：面板上屏、`mCurrentFocus` 为 HomeAlias。
 
@@ -117,8 +125,9 @@ gradle 8.11.1 / platform-tools / python-miio 0.5.12 / LineageOS 镜像及 md5 / 
 **Step 9 关机延时断电（手机版）**：按 `plug-control/README.md` “部署 B + C2”（服务器两 unit
 plug-heartbeat/notify + 手机 APK 内置 watcher，agent `display.plug*` 开启；**先保持 dry-run**）。
 验收：短阈值三路测试（失联 FIRE / 握手 FIRE / rearm）→ `plugDelaySec=150`、`plugDryRun=false` →
-一次真 `poweroff` 复现“≈167 s 插座 OFF_OK + 来电自启回来自动 REARM”，再一次真 `reboot`
-复现“agent <60 s 复活 → CANCEL、插座全程通电”。~~NAS 版（部署 C）已过时，不需要装。~~
+一次真 `poweroff` 复现“沿+150±few 秒插座 OFF_OK（FIRE 带 (event) 标记、`alarm beat which=primary`、
+OFF_OK 回读 ≤+5 s code:0）+ 来电自启回来自动 REARM”，再一次真 `reboot`
+复现“agent 复活 → CANCEL、插座全程通电、无 FIRE/无 OFF_OK/无深睡三缺席”。~~NAS 版（部署 C）已过时，不需要装。~~
 
 **Step 10 控件与布局上屏**：按 `panel/README.md` §3——回植快照（两个 HTML 全文
 粘贴；三个 gauge 的 max=24/512/350）。验收 = 第 1 节状态表的手机侧各行 + 截屏比对
@@ -144,7 +153,8 @@ build/test 都必须指到工程目录**，裸 `dotnet build` 会 MSB1003）；`
 `tools/ui-tests` 跑上游面板回归（demo-server 假 agent，离线可跑）；chargeguard 用
 `PB_ONESHOT` 注入验状态机（`phone-behavior/README.md`）；plug-delay 用短阈值三路与真关机；
 手机行为用三场景。**每次改动后的最小验收**：push keys 数量与节奏、三场景、
-手机版 fire 后回读 `OFF_OK/CHECK_OK`、一次真 reboot（必须 CANCEL 零 FIRE）。
+手机版 fire 后回读 `OFF_OK/CHECK_OK`、真 poweroff 必须带 (event) 标记与 `alarm beat which=primary`、
+一次真 reboot（必须 CANCEL 零 FIRE）。
 
 ## 10. 边界与已知事项
 

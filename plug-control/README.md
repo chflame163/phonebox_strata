@@ -128,6 +128,17 @@ NAS 上没有 pgrep；heredoc 喂 sudo 会抢 stdin。
 - `PlugWatchService.kt`：ACTION_FIRE_ALARM hop + receiver 直连双保险（#10b）
 - `PlugFireAlarmReceiver.kt`：新增——exact alarm 投递 hop（noteAlarmBeat + 冷备 startService）
 
+### 12-08 追加（vc33，commit f594fca）：doze 饥饿三修 + 闹钟路复活
+
+受监真关机对账（20:12/20:44/21:25 三轮）把切电时延钉在 doze 上：主精确闹钟被吞 + 15 s tick 循环
+同时被饿 → 切电落在沿+402 s；带唤醒锁复跑回到沿+157 s（tick 准时）；再补 manifest intent-filter
+（隐式 action 的 PendingIntent 广播靠 filter 解析，缺 filter = 送达给空气，历次准时 FIRE 全在 tick 路）
+后，21:25 真 poweroff = 沿+150.05 s (event) + `alarm beat which=primary`。四件改动：
+`holdFireWindow()`（沿起 PARTIAL_WAKE_LOCK `PhoneBox:fireWindow`，episode 终或 deadline+40 s 硬闸释放）、
+deadline+30 s 备份一次性闹钟（同代 requestCode、进同一 onFireAlarm 幂等路）、tick 看门狗 25 s→45 s、
+receiver `alarm beat which=primary|backup` 面包屑。21:54 真 reboot = CANCEL 宽容面照旧全绿
+（无 FIRE/无 OFF_OK/无深睡三缺席皆正确签名）。回滚 = versionCode 回 32 重编，三处改动各自独立可撤。
+
 ### 脱敏状态核查（git push 前必做，11-25 已核）
 
 tracked 文件内 grep `<plug-ip>/<plug-token>/现场 Wi-Fi IP/设备 SN/MAC/SSH 口令` 全零命中：

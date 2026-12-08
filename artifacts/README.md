@@ -2,7 +2,7 @@
 
 | 文件 | 说明 |
 |---|---|
-| `PhoneBox-0.9.4+fork-vc31.apk` | 面板手机现装版本。**md5 `2558313ed6a0a438d84849976f20395d`**；包名 `net.oxog.phonebox.deskpanel`；versionCode **31**，versionName **0.9.4+fork**（minSdk 28 / target 35） |
+| `PhoneBox-0.9.5+fork-vc33.apk` | 面板手机现装版本（2026-12-08 21:05 构建，含 fire-window 唤醒锁 + 备份闹钟 + intent-filter）。**md5 `22ffcbd25f48e9ae06e8c1c904edae2a`**；包名 `net.oxog.phonebox.deskpanel`；versionCode **33**，versionName **0.9.5+fork**（minSdk 28 / target 35） |
 
 从零部署时可以直接装这个 APK 完成“Step 4”，也可以按 `../app/README.md` 的编译路径从源码构建
 （构建配方见 `../tools/build-android.sh`；编译路径是正解，本 APK 只是免编译的现场快照）。
@@ -26,4 +26,4 @@
 vc24 powerfix `9f8cc3be` → vc25 数据判据 `25ee74ab`/终 `429618cc` → vc26 事件快醒 `e861e79d` →
 vc27 深睡 `0c6dc633` → vc28 pushItems+delay5 `bda89ec7` → vc29 断流地板 `f0f68d01` →
 vc30 stat 卡地板 `4842f32e` → vc31 进程列表地板 `2a30a5aa` → 0.9.4+fork 整合构建 `de714ead` →
-现装（同 vc31，含 big value 字号改动）`2558313e`。
+现装（同 vc31，含 big value 字号改动）`2558313e` → vc32 插座判决器入册（11-25）→ **vc33 fire-window 三修 `22ffcbd2`（12-08，现装）**。
