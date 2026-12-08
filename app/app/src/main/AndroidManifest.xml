@@ -67,7 +67,15 @@
         <receiver
             android:name=".PlugFireAlarmReceiver"
             android:enabled="true"
-            android:exported="false" />
+            android:exported="false">
+            <!-- 12-08 root cause of the dead alarm lane: implicit-action PendingIntent broadcasts resolve through
+                 manifest intent-filters; with no filter the alarm "delivered" to nothing (dumpsys counted wakeups,
+                 no component ever ran — every on-time FIRE was in fact the tick lane). Same-app delivery keeps
+                 exported=false. -->
+            <intent-filter>
+                <action android:name="net.oxog.phonebox.PLUGW_FIRE_ALARM" />
+            </intent-filter>
+        </receiver>
 
         <service
             android:name=".PlugWatchService"

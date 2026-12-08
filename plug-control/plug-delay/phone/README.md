@@ -56,3 +56,20 @@ java -cp "hextest.jar:json.jar" MiioHexTestKt golden.json      # → HEXDIFF_PAS
   set 一次即成——别再拿"插座重新入网"当解释。APK 0.9.5+fork(2026-11-25 build) 起生效。
 - T5（电量下限）语义：**插电=永不拒臂**（FULL_TRICK_LEVEL 哨兵短路），critLevel 只对真电池生效；
   演示拒臂需拔掉充电器再测。
+
+## 12-08 受监真 poweroff 复盘与修法（fire-window 唤醒锁 + 备份闹钟，vc33）
+
+20:12 那次受监真 poweroff（10 分钟复电）逐点全绿——ARM+2s、沿+6~7s、hook 熄屏+5~6s（含 2.6s 已知 223 闪断）、
+deep standby 熄屏+5min07s、复电亮屏+221ms、agent+3s、REARM、push 全 0.0s——但**切电落在沿+402s（tick-rescue）**：
+精确闹钟被 doze 吞（`DIAG 闹钟异常(无响) deadline+251s`）、15s tick 循环同时被饿了两分钟级；对照 15:01 那次
+沿+154s 属 tick 恰好撞进维护窗的好运。修法三件（versionCode 33）：
+
+1. `holdFireWindow()`：沿捕获起持 PARTIAL_WAKE_LOCK `PhoneBox:fireWindow`，episode 终（fire/cancel/rearm/
+   reset/stop）或 deadline+40s 硬闸释放——CPU 不睡则闹钟与 tick 都不再被 doze 推迟；reboot 闪断只持几秒。
+2. 备份一次性闹钟：同代 requestCode（`FIRE_ALARM_REQ_CODE+1_000_000+gen`）、deadline+30s、
+   setExactAndAllowWhileIdle，带 `backup=true` 进同一 onFireAlarm 幂等路；`cancelFireAlarm()` 两条一起收。
+3. tick 看门狗阈值 deadline+25s→**+45s**，不再抢备份闹钟的 shot；接收器加
+   `alarm beat which=primary|backup` 面包屑供事后判读。
+
+判据（下次真 poweroff）：FIRE=沿+150±few 带（event）、beat 行可见 primary 或 backup、CANCEL/FIRE 后
+`dumpsys power` 无 `PhoneBox:fireWindow`。回滚=versionCode 回 32 重编（三处改动各自独立可撤）。

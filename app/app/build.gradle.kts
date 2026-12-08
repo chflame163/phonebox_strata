@@ -18,7 +18,8 @@ android {
         minSdk = 28
         targetSdk = 35
         // vc32 (2026-11-24): phone-side plug-delay watcher (NAS successor) — Miio/PlugWatcher/PlugWatchService
-        versionCode = 32
+        // vc33 (2026-12-08): fire-window wake lock + deadline+30s backup alarm + tick watchdog 25s→45s (doze starvation fix)
+        versionCode = 33
         versionName = "0.9.5+fork"
     }
 

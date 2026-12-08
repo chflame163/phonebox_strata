@@ -79,6 +79,13 @@ class PlugWatcher(
     @Volatile private var edgeWasHb = false       // provenance of powerOffAt: HB-silence edges keep the hostDead gate
     @Volatile private var fireRunnable: Runnable? = null   // event-driven FIRE verdict body (shared by alarm & Handler fallback)
     @Volatile private var fireAlarm: android.app.PendingIntent? = null   // monotonic exact alarm backing armFireTimer (#9)
+    @Volatile private var fireAlarmBackup: android.app.PendingIntent? = null  // 12-08: one-shot backstop at deadline+30s
+    // 12-08 fire-window wake lock: from the loss edge until deadline+40s keep the CPU awake so the exact alarm and
+    // the tick loop cannot be doze-starved (20:12 supervised poweroff: primary alarm no-ring AND tick loop deferred
+    // ~4-6 min together — verdict landed at edge+402s instead of +150). Bounded by design: episode end (fire/cancel/
+    // rearm/reset/stop) or the hard guard releases it; a reboot blip holds it only seconds.
+    private var fireWake: android.os.PowerManager.WakeLock? = null
+    private var fireWindowGuard: Runnable? = null
     private val alarmSeq = java.util.concurrent.atomic.AtomicInteger(0)  // #10c generation counter for unique PIs
     // #10b watchdog plumbing: the receiver stamps alarmBeatAt on every delivery (proof the ROM honors us); decide()
     // compares it against our own schedule (alarmScheduledAt) and fires honestly itself when the clock went silent
@@ -192,6 +199,7 @@ class PlugWatcher(
             edgeWasHb = byHb && !lastArmByUdp
             log("掉电沿捕获（plugged=${pluggedNow()} usb=${usbLinkUp()}），${c.delayS}s 后发火（dry=${c.dry}）")
             armFireTimer(c)   // event-driven FIRE: land at powerOffAt+delayS exactly, not whenever the next tick feels like it
+            holdFireWindow()  // 12-08: CPU stays awake through the countdown so neither alarm lane nor tick can starve
             pushState(c, reason = "power-edge")
         }
     }
@@ -286,6 +294,27 @@ class PlugWatcher(
         } catch (_: Exception) {
             main.postDelayed(r, whenMs)   // alarm refused (policy/ROM quirks) — Handler fallback, same verdict body
         }
+        // 12-08 backstop alarm: same verdict lane, +30s past the primary deadline. The 20:12 supervised poweroff
+        // proved the primary exact alarm can be doze-swallowed while the tick loop starves alongside it (verdict at
+        // edge+402s via tick-rescue); a second one-shot gives the alarm lane a second shot before the tick watchdog
+        // (now at deadline+45s) takes over. Unique requestCode per generation keeps #10c discipline.
+        try {
+            val am = context.getSystemService(android.content.Context.ALARM_SERVICE) as android.app.AlarmManager
+            val pi2 = android.app.PendingIntent.getBroadcast(
+                context, FIRE_ALARM_REQ_CODE + 1_000_000 + gen,
+                android.content.Intent(FIRE_ALARM_ACTION).setPackage(context.packageName)
+                    .putExtra("gen", gen).putExtra("backup", true),
+                android.app.PendingIntent.FLAG_ONE_SHOT or android.app.PendingIntent.FLAG_UPDATE_CURRENT
+                    or (if (android.os.Build.VERSION.SDK_INT >= 31) android.app.PendingIntent.FLAG_MUTABLE else 0),
+            )
+            fireAlarmBackup = pi2
+            am.setExactAndAllowWhileIdle(android.app.AlarmManager.ELAPSED_REALTIME_WAKEUP,
+                android.os.SystemClock.elapsedRealtime() + whenMs + 30_000L, pi2)
+        } catch (_: Exception) {}
+        // bounded hold: even if every lane dies, the wake lock releases at deadline+40s
+        val guard = Runnable { releaseFireWindow() }
+        fireWindowGuard = guard
+        main.postDelayed(guard, maxOf(500L, delayLeft + 40_000L))
     }
 
     /** Fired by the manifest-registered PlugFireAlarmReceiver: hops to main and runs the armed verdict body. The
@@ -300,8 +329,29 @@ class PlugWatcher(
         try {
             val am = context.getSystemService(android.content.Context.ALARM_SERVICE) as android.app.AlarmManager
             fireAlarm?.let { am.cancel(it); it.cancel() }
+            fireAlarmBackup?.let { am.cancel(it); it.cancel() }
         } catch (_: Exception) {}
         fireAlarm = null
+        fireAlarmBackup = null
+    }
+
+    /** 12-08: hold the CPU awake through the countdown window (edge → deadline+40s hard guard). PARTIAL lock only —
+     *  screen stays off; the point is that doze cannot defer our alarms or the tick loop mid-episode. */
+    private fun holdFireWindow() {
+        try {
+            val pm = context.getSystemService(android.content.Context.POWER_SERVICE) as android.os.PowerManager
+            val w = fireWake ?: pm.newWakeLock(android.os.PowerManager.PARTIAL_WAKE_LOCK, "PhoneBox:fireWindow")
+                .also { it.setReferenceCounted(false); fireWake = it }
+            if (!w.isHeld) { w.acquire(); log("fire-window 唤醒锁 持有（沿起，deadline+40s 硬闸封顶）") }
+        } catch (_: Exception) {}
+    }
+
+    private fun releaseFireWindow() {
+        try {
+            fireWindowGuard?.let { main.removeCallbacks(it) }; fireWindowGuard = null
+            val w = fireWake
+            if (w != null && w.isHeld) { w.release(); log("fire-window 唤醒锁 释放") }
+        } catch (_: Exception) {}
     }
 
     private val usbLinkDownCount = java.util.concurrent.atomic.AtomicInteger(0)
@@ -335,7 +385,7 @@ class PlugWatcher(
     fun stop() {
         running = false
         if (live === this) live = null
-        cancelFireAlarm()
+        cancelFireAlarm(); releaseFireWindow()
         fireRunnable = null
         runCatching { socket?.close() }
         socket = null
@@ -534,8 +584,10 @@ class PlugWatcher(
                     // Healthy path stays untouched: when the ring is on time, fire() runs from the alarm and this
                     // branch never sees an overdue deadline (alarmScheduledAt is cleared inside fire()'s cancel).
                     val deadline = alarmScheduledAt
-                    val alarmLostSilent = deadline != 0L && now > deadline + 25_000L && alarmBeatAt < deadline - 1_000L
-                    val hopDead = deadline != 0L && now > deadline + 25_000L && alarmBeatAt >= deadline - 1_000L &&
+                    // 12-08: the backup alarm owns deadline+30s; the tick watchdog only takes over past deadline+45s
+                    // so it never pre-empts the backup's shot (was +25s, which could preempt it).
+                    val alarmLostSilent = deadline != 0L && now > deadline + 45_000L && alarmBeatAt < deadline - 1_000L
+                    val hopDead = deadline != 0L && now > deadline + 45_000L && alarmBeatAt >= deadline - 1_000L &&
                         state == State.ARMED && powerOffAt != 0L   // beat rang, verdict still didn't land
                     if ((alarmLostSilent || hopDead) && state == State.ARMED && powerOffAt != 0L) {
                         log("DIAG 闹钟异常(${if (hopDead) "响但hop未落地" else "无响"}) deadline+${(now - deadline) / 1000}s →tick 接管")
@@ -612,7 +664,7 @@ class PlugWatcher(
         // lastArmByUdp=true and its exemption then leaked into the NEXT episode's gates (LAN hold/stale gates read
         // it as "planned shutdown"). It is set true only at real handshake arms and must die with the episode.
         state = State.IDLE; armedAt = 0L; powerOffAt = 0L; lastArmByUdp = false
-        cancelFireAlarm(); fireRunnable = null   // #9: the episode owns an exact alarm too — kill it with the episode
+        cancelFireAlarm(); fireRunnable = null; releaseFireWindow()   // #9 + 12-08: episode owns the alarm AND the wake window
         log("CANCEL：$why")
         pushState(readCfg(), reason = "cancelled($why)")
     }
@@ -621,7 +673,7 @@ class PlugWatcher(
         state = State.FIRED
         firedAt = SystemClockElapsed.get()
         powerOffAt = 0L; lastArmByUdp = false   // verdict delivered — the exemption served its one episode (see cancel())
-        fireRunnable?.let { main.removeCallbacks(it) }; fireRunnable = null; cancelFireAlarm()   // #9: our own alarm must die with the verdict (tick/alarm race otherwise double-rings a no-op but keep it clean)
+        fireRunnable?.let { main.removeCallbacks(it) }; fireRunnable = null; cancelFireAlarm(); releaseFireWindow()   // #9 + 12-08: verdict delivered — window ends here (writeOff retries ride plugIo, not the lock)
         // Order discipline (see plugIo's comment above): the verdict line + write FIRST, panel card SECOND —
         // pushState must never sit in front of the supply cut, even as a queued task. log()'s own pushes ride
         // throwaway threads now, so nothing cosmetic can delay OFF any more.
@@ -637,14 +689,14 @@ class PlugWatcher(
 
     private fun rearm(c: Cfg, why: String) {
         state = State.IDLE; armedAt = 0L; powerOffAt = 0L; firedAt = 0L; lastArmByUdp = false
-        cancelFireAlarm(); fireRunnable = null   // #9: alarm belongs to the episode — REARM ends it (also kills a pending-but-unrung re-arm chain)
+        cancelFireAlarm(); fireRunnable = null; releaseFireWindow()   // #9 + 12-08: alarm and wake window belong to the episode — REARM ends it
         log("REARM：$why（本轮已复位）")
         pushState(c, reason = "rearm")
     }
 
     private fun resetToIdle(why: String) {
         state = State.IDLE; armedAt = 0L; powerOffAt = 0L; lastArmByUdp = false
-        cancelFireAlarm(); fireRunnable = null   // #9: same discipline — no orphan alarm into an IDLE state
+        cancelFireAlarm(); fireRunnable = null; releaseFireWindow()   // #9 + 12-08: same discipline — no orphan alarm or held lock into an IDLE state
         log("回 idle：$why")
         pushState(readCfg(), reason = why)
     }

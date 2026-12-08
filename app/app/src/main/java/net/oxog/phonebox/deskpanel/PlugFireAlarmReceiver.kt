@@ -23,6 +23,9 @@ class PlugFireAlarmReceiver : BroadcastReceiver() {
         // an exact alarm cancelled or dropped by the ROM mid-rearm must not leave the episode to stale-luck. The
         // receiver also stamps a heartbeat so the tick's watchdog (alarmRangAt) can see "the clock is alive" and,
         // when it ISN'T while the deadline has passed, fire honestly instead of waiting for staleMax.
+        // 12-08 forensics: breadcrumb which alarm lane rang (primary vs the +30s backup) so logcat can tell apart
+        // "primary on time", "primary swallowed, backup saved it", "both swallowed, tick rescued".
+        android.util.Log.i("PlugWatcher", "alarm beat which=${if (i?.getBooleanExtra("backup", false) == true) "backup" else "primary"} gen=${i?.getIntExtra("gen", -1)}")
         PlugWatcher.live?.noteAlarmBeat()
         c?.startService(android.content.Intent(c, PlugWatchService::class.java).setAction(PlugWatchService.ACTION_FIRE_ALARM))
         PlugWatcher.live?.onFireAlarm()
