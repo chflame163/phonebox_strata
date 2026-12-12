@@ -93,3 +93,20 @@ toggle 的 10 s 心跳中断在 watcher 的 15 s 静默门槛内，无副作用�
 
 刷回官方：OxygenOS 9.0.6 全量镜像 fastboot 逐分区刷回（bootloader 保持解锁不影响面板行为）。
 Lineage 20+ 对 3T 只有非官方构建，不建议升。刷机不影响服务器侧资产，重连 adb 重新装 APK 即可。
+
+## USB 模式默认坑与 persist 修正（2026-12-12）
+
+症状链：手机电量耗尽冷启（或深睡退出重枚举）后，USB 连接模式默认落在**不带数据功能的档**
+（UI 显示"仅充电"、运行配置缺 adb）→ server 侧 adbd 看不见/offline、agent stream 连关、
+面板切 PC not connected、手机→agent 的 push 全过期；手动切"文件传输"（mtp,adb）立刻恢复
+（12-12 实测：11:55:58 的"自愈"实为用户手动切换那一刻）。**不依赖 USB 模式的三条链路**同期
+全程不受影响：断电联动（手机→插座/服务器走 Wi-Fi UDP：HB/SHUTDOWN/miio）、熄屏与深睡
+（手机本地判据）、服务器侧采集（loopback pushd）——所以同轮插头链仍毫秒级满分。
+
+现场修正（12-12 已执行）：`adb shell setprop persist.sys.usb.config mtp,adb`（root adb 在位）；
+执行后 `persist.sys.usb.config` / `sys.usb.config` / `sys.usb.state` 三 prop 全 = mtp,adb。
+persist 属性管**冷启/唤醒默认**；运行中途模式服务再降级的层仍由 guard / 手机侧自护兜
+（挂起项：guard offline 快恢复、pb-sleep v3 重试环）。
+
+验收判据：任何冷启/唤醒后 `getprop sys.usb.config` 含 adb 且 `adb devices` 为 device（非
+offline）；面板开机 10 s 内回数据。
